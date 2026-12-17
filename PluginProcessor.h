@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include "CutEngine.h"
+#include "FxEngine.h"
 
 class PsyCutProcessor : public juce::AudioProcessor
 {
@@ -40,6 +41,8 @@ public:
     void clearSteps();
     void randomizeSteps();
     void rotateSteps (int direction);
+    void allFxOff();
+    void allFxRandom (bool randomOn);
 
     // ---- read by the editor for the playhead / LFO scopes ----
     std::atomic<bool>   uiPlaying { false };
@@ -47,6 +50,7 @@ public:
     std::atomic<double> uiPhrasePos16 { 0.0 };  // position inside the phrase, in 16ths
     std::atomic<double> uiBpm { 120.0 };
     std::atomic<double> uiBar16 { 16.0 };
+    std::atomic<uint32_t> uiFxActive { 0 };    // bit0..6: loop, repeater, reverser, gater, filter, crusher, echo engaged now
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -55,14 +59,16 @@ public:
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     psycut::Params readParams() const;
+    psycut::FxParams readFx() const;
     float get (const juce::String& id) const { return apvts.getRawParameterValue (id)->load(); }
     void stepsChanged();
 
-    static uint32_t packStep (const psycut::Step& s);
-    static psycut::Step unpackStep (uint32_t w);
+    static uint64_t packStep (const psycut::Step& s);
+    static psycut::Step unpackStep (uint64_t w);
 
-    std::array<std::atomic<uint32_t>, psycut::kMaxSteps> stepData;
+    std::array<std::atomic<uint64_t>, psycut::kMaxSteps> stepData;
     psycut::CutEngine engine;
+    psycut::FxChain fxChain;
     double freeRunPpq = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PsyCutProcessor)

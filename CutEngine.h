@@ -27,7 +27,10 @@ constexpr int kNumRates = 12;
 enum Algo    { AlgoUniform = 0, AlgoGroove, AlgoEuclid, AlgoEscalate, AlgoMirror };
 enum SeqMode { ModeRandom = 0, ModeSteps, ModeStepsRandom };
 enum Dest    { DestOff = 0, DestCut, DestShuffle, DestReverse, DestRepeats, DestBlockSize,
-               DestFill, DestMix, DestReach, kNumDests };
+               DestFill, DestMix, DestReach,
+               DestFilter, DestGate, DestCrush, DestEchoMix,      // FX rack targets (see FxEngine.h)
+               DestFxProb,                                         // random-trigger probability of all FX
+               kNumDests };
 enum Shape   { ShapeSine = 0, ShapeTriangle, ShapeSawUp, ShapeSawDown, ShapeSquare,
                ShapeSampleHold, ShapeSmooth, ShapeDrift };
 
@@ -50,6 +53,7 @@ struct Step
     bool    reverse = false;
     uint8_t prob    = 100;  // 0..100 %
     uint8_t level   = 100;  // 0..100 % wet amount of this step
+    uint8_t fx      = 0;    // v0.5: bit0..6 = effects (loop, rep, rvs, gate, flt, crh, echo) forced on during this step
 };
 
 struct Params
@@ -78,6 +82,7 @@ struct Params
     // modulation
     LfoParams lfo[kNumLfos];
     // performance / output
+    bool  enabled    = true;     // cut engine bypass (smoothed)
     bool  hold       = false;
     float holdSlice  = 1.0f;
     float mix        = 1.0f;
@@ -242,6 +247,7 @@ public:
         layoutHashStored = seqHashStored = 0;
         holdWasOn = false;
         gainCur = 1.0;
+        enableCur = 1.0;
     }
 
     // In-place processing. channels[0..nch-1] point to the audio.
@@ -267,7 +273,7 @@ public:
         bool mixMod = false;
         for (auto& L : p.lfo) if (L.dest == DestMix && L.depth != 0.0f) mixMod = true;
 
-        double pos16 = t.ppq * 4.0;
+        double pos16 = t.ppq * 4.0 + 1e-6;   // tiny bias: grid-line samples always land on the same side
 
         if (! t.playing)
         {
@@ -375,7 +381,8 @@ public:
             double mixEff = p.mix;
             if (mixMod)
                 mixEff = clampd (mixEff + modFor (p, DestMix, pos16, bar16, bpm), 0.0, 1.0);
-            const float amount = (float) (mixEff * gainCur);
+            enableCur += ((p.enabled ? 1.0 : 0.0) - enableCur) * gainCoef;
+            const float amount = (float) (mixEff * gainCur * enableCur);
 
             for (int c = 0; c < nch; ++c)
             {
@@ -691,6 +698,7 @@ private:
     int    oldDir = 1;
     int    xfRemaining = 0, xfTotal = 1;
     double gainCur = 1.0;
+    double enableCur = 1.0;
 
     std::vector<Event> events;
     int64_t  layoutPhrase = INT64_MIN;

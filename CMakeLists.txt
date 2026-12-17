@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(PsyCut VERSION 0.2.0)
+project(PsyCut VERSION 0.5.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,7 +41,8 @@ target_sources(PsyCut PRIVATE
     ${PSY_SRC_DIR}/PluginProcessor.h
     ${PSY_SRC_DIR}/PluginEditor.cpp
     ${PSY_SRC_DIR}/PluginEditor.h
-    ${PSY_SRC_DIR}/CutEngine.h)
+    ${PSY_SRC_DIR}/CutEngine.h
+    ${PSY_SRC_DIR}/FxEngine.h)
 target_include_directories(PsyCut PRIVATE ${PSY_SRC_DIR})
 
 target_compile_definitions(PsyCut PUBLIC

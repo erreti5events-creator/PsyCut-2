@@ -40,6 +40,8 @@ AudioProcessorValueTreeState::ParameterLayout PsyCutProcessor::createLayout()
 {
     AudioProcessorValueTreeState::ParameterLayout l;
 
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "cutOn", 1 }, "Cut Engine", true));
+
     // structure
     l.add (ch ("phrase", "Phrase", StringArray { "1 bar", "2 bars", "4 bars", "8 bars" }, 2));
     l.add (ch ("algo", "Algorithm", StringArray { "Uniform", "Groove", "Euclidean", "Escalate", "Mirror" }, 0));
@@ -71,12 +73,85 @@ AudioProcessorValueTreeState::ParameterLayout PsyCutProcessor::createLayout()
     l.add (ip ("stepCount", "Steps", 1, 32, 16));
     l.add (ch ("stepRes", "Step Size", StringArray { "1/32", "1/16", "1/8", "1/4" }, 1));
 
+
+    // ---------------- FX rack (always-on, bypassable) ----------------
+    auto bl = [&] (const String& id, const String& name, bool def)
+    { l.add (std::make_unique<AudioParameterBool> (ParameterID { id, 1 }, name, def)); };
+    auto fl = [&] (const String& id, const String& name, float lo, float hi, float def, const String& unit, float skew = 1.0f, float step = 0.01f)
+    {
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, NormalisableRange<float> (lo, hi, step, skew), def,
+                                                      AudioParameterFloatAttributes().withLabel (unit)));
+    };
+
+    bl ("fxOn", "FX Rack", true);
+
+    bl ("loopOn", "Loop", false);
+    l.add (ch ("loopLen", "Loop Length", StringArray { "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64" }, 3));
+    l.add (ip ("loopBack", "Loop Grab Back", 0, 8, 0));
+    bl ("loopRev", "Loop Reverse", false);
+    l.add (pct ("loopMix", "Loop Mix", 100.0f));
+
+    bl ("repOn", "Repeater", false);
+    l.add (ch ("repInt", "Repeat Interval", StringArray { "1 bar", "1/2", "1/4", "1/8" }, 2));
+    l.add (ch ("repSlice", "Repeat Slice", StringArray { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/64" }, 3));
+    l.add (pct ("repDecay", "Repeat Decay", 15.0f));
+    l.add (pct ("repGate", "Repeat Gate", 100.0f));
+    l.add (pct ("repChance", "Repeat Chance", 100.0f));
+    l.add (pct ("repMix", "Repeat Mix", 100.0f));
+
+    bl ("rvsOn", "Reverser", false);
+    l.add (ch ("rvsLen", "Reverse Length", StringArray { "1/2", "1/4", "1/8", "1/16" }, 2));
+    l.add (pct ("rvsChance", "Reverse Chance", 100.0f));
+    l.add (pct ("rvsMix", "Reverse Mix", 100.0f));
+
+    bl ("gateOn", "Gater", false);
+    l.add (ch ("gateRate", "Gate Rate", StringArray { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" }, 3));
+    l.add (ch ("gatePat", "Gate Pattern", StringArray { "Straight", "Offbeat", "Euclidean", "Random", "Rolling" }, 0));
+    l.add (ip ("gateHits", "Gate Hits", 1, 16, 5));
+    l.add (ip ("gateRot", "Gate Rotate", 0, 15, 0));
+    l.add (pct ("gateDens", "Gate Density", 60.0f));
+    l.add (pct ("gateDuty", "Gate Length", 50.0f));
+    fl ("gateSmooth", "Gate Smooth", 0.1f, 20.0f, 3.0f, "ms", 0.5f, 0.1f);
+    l.add (pct ("gateDepth", "Gate Depth", 100.0f));
+
+    bl ("fltOn", "Filter", false);
+    l.add (ch ("fltType", "Filter Type", StringArray { "Low-pass", "High-pass", "Band-pass" }, 0));
+    fl ("fltCut", "Filter Cutoff", 20.0f, 20000.0f, 1200.0f, "Hz", 0.3f, 1.0f);
+    l.add (pct ("fltRes", "Filter Resonance", 30.0f));
+    l.add (pct ("fltMix", "Filter Mix", 100.0f));
+
+    bl ("crhOn", "Crusher", false);
+    fl ("crhBits", "Crush Bits", 1.0f, 16.0f, 6.0f, "bit", 1.0f, 0.1f);
+    fl ("crhRate", "Crush Rate", 1.0f, 64.0f, 4.0f, "x", 0.4f, 0.1f);
+    l.add (pct ("crhMix", "Crush Mix", 100.0f));
+
+    bl ("echoOn", "Echo", false);
+    l.add (ch ("echoTime", "Echo Time", StringArray { "1/2", "1/4", "1/4.", "1/8", "1/8.", "1/8T", "1/16" }, 3));
+    l.add (pct ("echoFb", "Echo Feedback", 40.0f));
+    bl ("echoPP", "Echo Ping-Pong", true);
+    l.add (pct ("echoTone", "Echo Tone", 60.0f));
+    l.add (pct ("echoMix", "Echo Mix", 35.0f));
+
+    // random trigger of every effect (probability per grid step, synced, repeatable with the Seed)
+    auto rndSet = [&] (const String& id, const String& nm)
+    {
+        bl (id + "Rnd", nm + " Random", false);
+        bl (id + "Seq", nm + " Step Lane", false);
+        bl (id + "Flash", nm + " Flash", false);
+        l.add (pct (id + "Prob", nm + " Trigger Prob", 50.0f));
+        l.add (ch (id + "Grid", nm + " Trigger Grid", StringArray { "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars" }, 2));
+        l.add (ch (id + "Hold", nm + " Trigger Hold", StringArray { "1 step", "2 steps", "3 steps", "4 steps", "8 steps" }, 0));
+    };
+    rndSet ("loop", "Loop");   rndSet ("rep", "Repeater");  rndSet ("rvs", "Reverser");  rndSet ("gate", "Gater");
+    rndSet ("flt", "Filter");  rndSet ("crh", "Crusher");   rndSet ("echo", "Echo");
+
     // LFOs
     for (int i = 1; i <= psycut::kNumLfos; ++i)
     {
         const String n (i), pre = "lfo" + n;
         l.add (ch (pre + "dest", "LFO" + n + " Target",
-                   StringArray { "Off", "Cut Amount", "Shuffle", "Reverse", "Max Repeats", "Block Size", "Fill Prob", "Mix", "Reach" }, 0));
+                   StringArray { "Off", "Cut Amount", "Shuffle", "Reverse", "Max Repeats", "Block Size", "Fill Prob", "Mix", "Reach",
+                                 "Filter Cutoff", "Gater Depth", "Crush Amount", "Echo Mix", "FX Trigger Prob" }, 0));
         l.add (ch (pre + "shape", "LFO" + n + " Shape",
                    StringArray { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Sample & Hold", "Smooth Random", "Drift" }, 0));
         l.add (std::make_unique<AudioParameterBool> (ParameterID { pre + "sync", 1 }, "LFO" + n + " Sync", true));
@@ -109,6 +184,7 @@ psycut::Params PsyCutProcessor::readParams() const
     p.reverse    = get ("reverse") * 0.01f;
     p.fillProb   = get ("fillProb") * 0.01f;
     p.fillLen    = kFillLen[jlimit (0, 3, (int) get ("fillLen"))];
+    p.enabled    = get ("cutOn") > 0.5f;
     p.hold       = get ("hold") > 0.5f;
     p.holdSlice  = kHoldSlice[jlimit (0, 4, (int) get ("holdRate"))];
     p.mix        = get ("mix") * 0.01f;
@@ -133,20 +209,79 @@ psycut::Params PsyCutProcessor::readParams() const
     return p;
 }
 
+
+psycut::FxParams PsyCutProcessor::readFx() const
+{
+    psycut::FxParams f;
+    const bool master = get ("fxOn") > 0.5f;
+    auto on = [&] (const char* id) { return master && get (id) > 0.5f; };
+    auto pc = [&] (const char* id) { return get (id) * 0.01f; };
+
+    f.loop.on = on ("loopOn");  f.loop.lenIdx = (int) get ("loopLen");  f.loop.back = (int) get ("loopBack");
+    f.loop.reverse = get ("loopRev") > 0.5f;  f.loop.mix = pc ("loopMix");
+
+    f.rep.on = on ("repOn");  f.rep.intervalIdx = (int) get ("repInt");  f.rep.sliceIdx = (int) get ("repSlice");
+    f.rep.decay = pc ("repDecay");  f.rep.gate = jmax (0.05f, pc ("repGate"));  f.rep.chance = pc ("repChance");  f.rep.mix = pc ("repMix");
+
+    f.rvs.on = on ("rvsOn");  f.rvs.lenIdx = (int) get ("rvsLen");  f.rvs.chance = pc ("rvsChance");  f.rvs.mix = pc ("rvsMix");
+
+    f.gate.on = on ("gateOn");  f.gate.rateIdx = (int) get ("gateRate");  f.gate.pattern = (int) get ("gatePat");
+    f.gate.hits = (int) get ("gateHits");  f.gate.rot = (int) get ("gateRot");  f.gate.density = pc ("gateDens");
+    f.gate.duty = jmax (0.02f, pc ("gateDuty"));  f.gate.smoothMs = get ("gateSmooth");  f.gate.depth = pc ("gateDepth");
+
+    f.flt.on = on ("fltOn");  f.flt.type = (int) get ("fltType");  f.flt.cutoffHz = get ("fltCut");
+    f.flt.res = pc ("fltRes");  f.flt.mix = pc ("fltMix");
+
+    f.crh.on = on ("crhOn");  f.crh.bits = get ("crhBits");  f.crh.rateDiv = get ("crhRate");  f.crh.mix = pc ("crhMix");
+
+    f.echo.on = on ("echoOn");  f.echo.timeIdx = (int) get ("echoTime");  f.echo.feedback = pc ("echoFb");
+    f.echo.pingpong = get ("echoPP") > 0.5f;  f.echo.tone = pc ("echoTone");  f.echo.mix = pc ("echoMix");
+    auto rd = [&] (const String& id)
+    {
+        psycut::RandP r;
+        r.on = get (id + "Rnd") > 0.5f;  r.prob = get (id + "Prob") * 0.01f;
+        r.gridIdx = (int) get (id + "Grid");  r.holdIdx = (int) get (id + "Hold");
+        return r;
+    };
+    auto sq = [&] (const String& id) { return get (id + "Seq") > 0.5f; };
+    auto fl = [&] (const char* id, int bit) { return (master && get (id) > 0.5f) ? (1u << bit) : 0u; };
+    f.flash = fl ("loopFlash", 0) | fl ("repFlash", 1) | fl ("rvsFlash", 2) | fl ("gateFlash", 3) | fl ("fltFlash", 4) | fl ("crhFlash", 5) | fl ("echoFlash", 6);
+    f.loop.rnd = rd ("loop");  f.rep.rnd = rd ("rep");  f.rvs.rnd = rd ("rvs");  f.gate.rnd = rd ("gate");
+    f.flt.rnd = rd ("flt");    f.crh.rnd = rd ("crh");  f.echo.rnd = rd ("echo");
+    f.loop.rnd.seq = sq ("loop"); f.rep.rnd.seq = sq ("rep"); f.rvs.rnd.seq = sq ("rvs"); f.gate.rnd.seq = sq ("gate");
+    f.flt.rnd.seq = sq ("flt");   f.crh.rnd.seq = sq ("crh"); f.echo.rnd.seq = sq ("echo");
+    return f;
+}
+
+void PsyCutProcessor::allFxRandom (bool randomOn)
+{
+    for (auto* id : { "loopRnd", "repRnd", "rvsRnd", "gateRnd", "fltRnd", "crhRnd", "echoRnd" })
+        if (auto* p = apvts.getParameter (id))
+            p->setValueNotifyingHost (randomOn ? 1.0f : 0.0f);
+}
+
+void PsyCutProcessor::allFxOff()
+{
+    for (auto* id : { "loopOn", "repOn", "rvsOn", "gateOn", "fltOn", "crhOn", "echoOn" })
+        if (auto* p = apvts.getParameter (id))
+            p->setValueNotifyingHost (0.0f);
+}
+
 // ---------------------------------------------------------------------------------
 // step data
 // ---------------------------------------------------------------------------------
-uint32_t PsyCutProcessor::packStep (const psycut::Step& s)
+uint64_t PsyCutProcessor::packStep (const psycut::Step& s)
 {
-    return ((uint32_t) s.type & 3u)
+    return (uint64_t) (((uint32_t) s.type & 3u)
          | (((uint32_t) s.repeats & 31u) << 2)
          | (((uint32_t) s.back & 31u) << 7)
          | ((s.reverse ? 1u : 0u) << 12)
          | (((uint32_t) s.prob & 127u) << 13)
-         | (((uint32_t) s.level & 127u) << 20);
+         | (((uint32_t) s.level & 127u) << 20))
+         | (((uint64_t) s.fx & 127u) << 32);
 }
 
-psycut::Step PsyCutProcessor::unpackStep (uint32_t w)
+psycut::Step PsyCutProcessor::unpackStep (uint64_t w)
 {
     psycut::Step s;
     s.type    = (uint8_t) (w & 3u);
@@ -155,6 +290,7 @@ psycut::Step PsyCutProcessor::unpackStep (uint32_t w)
     s.reverse = ((w >> 12) & 1u) != 0;
     s.prob    = (uint8_t) jlimit (0, 100, (int) ((w >> 13) & 127u));
     s.level   = (uint8_t) jlimit (0, 100, (int) ((w >> 20) & 127u));
+    s.fx      = (uint8_t) ((w >> 32) & 127u);
     return s;
 }
 
@@ -222,7 +358,7 @@ void PsyCutProcessor::randomizeSteps()
 void PsyCutProcessor::rotateSteps (int direction)
 {
     const int n = jlimit (1, psycut::kMaxSteps, (int) get ("stepCount"));
-    std::array<uint32_t, psycut::kMaxSteps> tmp {};
+    std::array<uint64_t, psycut::kMaxSteps> tmp {};
     for (int i = 0; i < psycut::kMaxSteps; ++i) tmp[(size_t) i] = stepData[(size_t) i].load();
     for (int i = 0; i < n; ++i)
     {
@@ -238,6 +374,7 @@ void PsyCutProcessor::rotateSteps (int direction)
 void PsyCutProcessor::prepareToPlay (double sampleRate, int)
 {
     engine.prepare (sampleRate, jmax (1, getMainBusNumInputChannels()));
+    fxChain.prepare (sampleRate, jmax (1, getMainBusNumInputChannels()));
     freeRunPpq = 0.0;
 }
 
@@ -296,6 +433,8 @@ void PsyCutProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     uiBar16.store (psycut::barLength16 (t.sigNum, t.sigDen));
 
     engine.process (buffer.getArrayOfWritePointers(), numSamples, t, params);
+    fxChain.process (buffer.getArrayOfWritePointers(), numSamples, t, params, readFx());
+    uiFxActive.store (fxChain.activeMask());
 }
 
 AudioProcessorEditor* PsyCutProcessor::createEditor()
@@ -325,7 +464,7 @@ void PsyCutProcessor::setStateInformation (const void* data, int sizeInBytes)
             tok.addTokens (tree.getProperty ("steps").toString(), ",", "");
             tok.removeEmptyStrings();
             for (int i = 0; i < psycut::kMaxSteps && i < tok.size(); ++i)
-                stepData[(size_t) i].store ((uint32_t) tok[i].getLargeIntValue());
+                stepData[(size_t) i].store ((uint64_t) tok[i].getLargeIntValue());
         }
         apvts.replaceState (tree);
     }
